@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>my_bash_theme</title>
+<style>
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 2em auto; padding: 0 1em; color: #222; }
+code, pre { font-family: ui-monospace, monospace; background: #f3f3f3; }
+pre { padding: .7em 1em; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+th, td { border: 1px solid #ccc; padding: .35em .6em; text-align: left; vertical-align: top; }
+th { background: #eee; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<h1>my_bash_theme</h1>
+<p>A compact bash prompt with fzf history search, built to replace oh-my-bash.
+The prompt costs zero forks per Enter. The only compiled part is <code>bt-hist</code>,
+a C filter on the Ctrl-R path.</p>
+
+<h2>What it does</h2>
+<ul>
+<li>The current prompt has one grey tab holding the working directory, plus the git branch
+(or a short commit id on a detached HEAD). The input line below it starts with
+<code>&#x276F;</code>. Once you press Enter, ble.sh collapses the accepted prompt to a green
+<code>&#x276F;</code>, so the full tab only ever shows on the last line.</li>
+<li>Ctrl-R pipes <code>fc -lr</code> through <code>bt-hist</code> into fzf. Whatever is already
+on the line becomes the fzf query. Entries are numbered, deduplicated with the newest kept,
+and multi-line commands round-trip intact.</li>
+<li>Up and Down run ble.sh substring search, with the typed text as the search term.
+Without ble.sh they fall back to readline prefix search.</li>
+<li>Each prompt runs <code>builtin history -a</code>, so history survives a killed shell.</li>
+</ul>
+
+<h2>Requirements</h2>
+<ul>
+<li>bash 5.1 or later (the theme appends to an array <code>PROMPT_COMMAND</code>)</li>
+<li>fzf 0.54 or later (for <code>--wrap-sign</code> and <code>--highlight-line</code>)</li>
+<li>ble.sh, optional, for the transient prompt and substring search</li>
+<li>A font with the Powerline glyphs U+E0A0 and U+E0B0</li>
+<li>A C11 compiler and make</li>
+</ul>
+
+<h2>Install</h2>
+<pre>make
+# in ~/.bashrc: after "source ble.sh --attach=none", before "ble-attach"
+[[ -r ~/my_bash_theme/theme.bash ]] &amp;&amp; source ~/my_bash_theme/theme.bash</pre>
+<p><code>make bench</code> measures Enter-to-prompt latency in a pseudo-terminal, inside and
+outside a git repository.</p>
+
+<h2>Measured latency</h2>
+<p>Measured where one fork+exec costs about 1.75 ms. The figures are
+medians over 15 to 20 key presses, timed from the key write to the last byte of output.</p>
+<table>
+<tr><th>Case</th><th>oh-my-bash powerline-multiline</th><th>my_bash_theme</th></tr>
+<tr><td>Enter, outside git</td><td class="num">103 ms</td><td class="num">26 ms</td></tr>
+<tr><td>Enter, inside a git repository</td><td class="num">176 to 206 ms</td><td class="num">27 ms</td></tr>
+<tr><td>Ctrl-R until fzf is drawn</td><td class="num">124 ms (bimodal, 41 to 126)</td><td class="num">27 ms (15 to 33)</td></tr>
+<tr><td>Enter without ble.sh, inside a git repository</td><td class="num">80 ms</td><td class="num">0.7 ms</td></tr>
+</table>
+<p>With ble.sh, about 19 ms of every Enter is ble.sh itself: its line editor plus the transient
+prompt, measured with a static one-line PS1. No ble.sh option tried (marks, highlighting,
+auto-complete, history sharing) moved that figure. Of the remaining ~7 ms, ble.sh parses each
+SGR color group in PS1 at roughly 1 ms per group, and the second prompt line adds about 3 ms.
+The prompt therefore uses only three color groups.</p>
+
+<h2>Departures from the oh-my-bash setup</h2>
+<table>
+<tr><th>Before</th><th>Now</th><th>Reason</th></tr>
+<tr><td><code>history -a</code> in the prompt hook</td><td><code>builtin history -a</code></td>
+<td>Under ble.sh, plain <code>history -a</code> runs ble.sh's emulation, which re-reads and
+rewrites HISTFILE on every prompt: 21 ms per Enter. The builtin appends only new entries,
+and still writes them while the shell is alive.</td></tr>
+<tr><td>scm segment: 7 git processes and about 13 helper processes per prompt</td>
+<td>Branch read from <code>.git/HEAD</code> with shell builtins, following <code>.git</code> files for worktrees</td>
+<td>Forks were the whole cost. Reading HEAD needs no process.</td></tr>
+<tr><td>Dirty and ahead/behind markers</td><td>Not shown</td>
+<td>Both need a worktree scan or a git process on every prompt, and that cost grows with
+repository size.</td></tr>
+<tr><td>Right prompt (in_vim, clock, user_info), python_venv segment, separate branch tab</td>
+<td>A single tab with directory and branch</td>
+<td>Compact layout, and each extra color group costs about 1 ms in ble.sh.</td></tr>
+<tr><td>fzf Ctrl-R widget: a perl filter, run twice, plus three command substitutions</td>
+<td><code>bt-hist</code> in C, plus one command substitution</td>
+<td>The output is byte-identical to fzf's perl filter, apart from one upstream defect: the
+perl filter emits the oldest entry twice, because its trailing record keeps a newline.</td></tr>
+<tr><td>fzf draws progressively</td><td><code>--sync</code></td>
+<td>Without it, fzf often redraws on a later render tick, which adds about 80 ms on roughly
+half of all opens, even with a static input file. The history pipeline finishes in a few
+milliseconds, so waiting for it costs nothing.</td></tr>
+<tr><td>fzf Ctrl-T and Alt-C bindings</td><td>Not bound</td><td>Not part of this theme's scope.</td></tr>
+<tr><td>About 230 git aliases from the oh-my-bash git plugin</td><td>Removed</td>
+<td>Shell history shows none of them in use.</td></tr>
+</table>
+
+<h2>Safety</h2>
+<p>Directory and branch names reach PS1 only as <code>${_bt_cwd}</code> and
+<code>${_bt_branch}</code> references. Bash expands those after it decodes prompt escapes,
+and does not expand their contents again. A directory named <code>$(touch X)</code>, or a
+branch named <code>feat/$(touch${IFS}X)</code>, is printed literally and never runs.</p>
+
+<h2>Files</h2>
+<table>
+<tr><td><code>theme.bash</code></td><td>The prompt, the Ctrl-R widget and the key bindings</td></tr>
+<tr><td><code>src/bt-hist.c</code></td><td>Turns <code>fc -lr</code> output into numbered, deduplicated, NUL-separated entries</td></tr>
+<tr><td><code>bench/ptylat.c</code></td><td>Pseudo-terminal latency meter: <code>-s</code> keys to time, <code>-r</code> untimed reset keys, <code>-v</code> per-iteration output</td></tr>
+<tr><td><code>bench/rc.bash</code></td><td>Minimal rcfile for <code>make bench</code></td></tr>
+</table>
+</body>
+</html>
