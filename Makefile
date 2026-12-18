@@ -6,9 +6,13 @@ ITER ?= 20
 
 .PHONY: all bench clean
 
-all: bin/bt-hist
+all: bin/bt-hist bin/bt-tick
 
 bin/bt-hist: src/bt-hist.c
+	@mkdir -p bin
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+bin/bt-tick: src/bt-tick.c
 	@mkdir -p bin
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 

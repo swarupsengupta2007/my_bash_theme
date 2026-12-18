@@ -16,8 +16,9 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 <body>
 <h1>my_bash_theme</h1>
 <p>A compact bash prompt with fzf history search, built to replace oh-my-bash.
-The prompt costs zero forks per Enter. The only compiled part is <code>bt-hist</code>,
-a C filter on the Ctrl-R path.</p>
+The prompt costs zero forks per Enter. Two small parts are compiled:
+<code>bt-hist</code>, a C filter on the Ctrl-R path, and <code>bt-tick</code>, which keeps the
+clock current.</p>
 
 <h2>What it does</h2>
 <ul>
@@ -31,6 +32,49 @@ and multi-line commands round-trip intact.</li>
 <li>Up and Down run ble.sh substring search, with the typed text as the search term.
 Without ble.sh they fall back to readline prefix search.</li>
 <li>Each prompt runs <code>builtin history -a</code>, so history survives a killed shell.</li>
+</ul>
+
+<h2>Configure</h2>
+<p>Run <code>bt-config</code>. It is a full-screen editor with a live preview:</p>
+<ul>
+<li>&larr; and &rarr; move the selected component along the bar, from the left group into the
+right group, which is flush with the right edge of the terminal. Space shows or hides it.</li>
+<li><code>t</code> and <code>b</code> pick its text and background color from the 256-color
+grid. <code>#</code> in the grid takes a number or <code>#rrggbb</code>.</li>
+<li><code>p</code> changes the prompt symbol: choose one from the list, or press <code>c</code> and
+type or paste your own, up to 12 columns wide.</li>
+<li>Under &ldquo;Messages from ble.sh&rdquo;, Space shows or hides its <code>[ble: exit 1]</code>,
+<code>[ble: EOF]</code> and <code>[ble: elapsed &hellip;]</code> lines. They are hidden by default;
+the <code>status</code> component shows a failed command's exit code on the bar instead.</li>
+<li><code>s</code> switches between arrow, round and flat separators, <code>r</code> returns to
+the defaults, <code>w</code> saves.</li>
+</ul>
+<p>Components: <code>dir</code>, <code>git</code>, <code>status</code>, <code>duration</code>,
+<code>time</code>, <code>jobs</code>, <code>user</code>, <code>host</code> and
+<code>venv</code>. Settings are plain text in
+<code>~/.config/my_bash_theme/theme.conf</code> (<code>BT_CONFIG</code> overrides the path).
+Open shells pick up a change at their next prompt.</p>
+
+<h2>Clock</h2>
+<p>With ble.sh, the <code>time</code> component updates by itself while the prompt is waiting.
+Each shell that shows it starts one <code>bt-tick</code> process, which sleeps until the minute
+changes, signals the shell, and ends with it. ble.sh's own timers could do this too, but the
+shell would then wake up many times a second. Without ble.sh, or if <code>make</code> has not
+been run, the clock changes at the next prompt. Bars of finished commands are not updated.</p>
+
+<h2>Resizing</h2>
+<p>The bar is laid out again whenever the terminal width changes and never takes more than one
+row. When space runs out, the directory and then the branch are shortened, then optional
+components are dropped, the clock first.</p>
+<ul>
+<li>Most terminals rewrap lines that are already drawn, so the theme works out where the old bar
+ended up before replacing it. xterm, screen and the Linux console do not rewrap; they are
+detected. If yours is misdetected, set <code>reflow=on</code> or <code>reflow=off</code> in the
+settings file.</li>
+<li>When the window becomes much narrower, the terminal itself can push rows of the old bar into
+the scrollback, where no program can erase them. The visible screen is not affected.</li>
+<li>Without ble.sh, bars of earlier prompts stay on screen and are rewrapped by the terminal, and
+the current bar is only redrawn correctly while the input fits on one row.</li>
 </ul>
 
 <h2>Requirements</h2>
@@ -63,7 +107,8 @@ medians over 15 to 20 key presses, timed from the key write to the last byte of 
 prompt, measured with a static one-line PS1. No ble.sh option tried (marks, highlighting,
 auto-complete, history sharing) moved that figure. Of the remaining ~7 ms, ble.sh parses each
 SGR color group in PS1 at roughly 1 ms per group, and the second prompt line adds about 3 ms.
-The prompt therefore uses only three color groups.</p>
+The default prompt therefore uses only three color groups. Adding three
+components on the right raised the median from 33 to 44 ms in a later run.</p>
 
 <h2>Departures from the oh-my-bash setup</h2>
 <table>
@@ -79,7 +124,7 @@ and still writes them while the shell is alive.</td></tr>
 <td>Both need a worktree scan or a git process on every prompt, and that cost grows with
 repository size.</td></tr>
 <tr><td>Right prompt (in_vim, clock, user_info), python_venv segment, separate branch tab</td>
-<td>A single tab with directory and branch</td>
+<td>A single tab with directory and branch by default; the rest is optional in <code>bt-config</code></td>
 <td>Compact layout, and each extra color group costs about 1 ms in ble.sh.</td></tr>
 <tr><td>fzf Ctrl-R widget: a perl filter, run twice, plus three command substitutions</td>
 <td><code>bt-hist</code> in C, plus one command substitution</td>
@@ -95,15 +140,19 @@ milliseconds, so waiting for it costs nothing.</td></tr>
 </table>
 
 <h2>Safety</h2>
-<p>Directory and branch names reach PS1 only as <code>${_bt_cwd}</code> and
-<code>${_bt_branch}</code> references. Bash expands those after it decodes prompt escapes,
+<p>Directory and branch names reach PS1 only as <code>${_bt_v[dir]}</code> and
+<code>${_bt_v[git]}</code> references. Bash expands those after it decodes prompt escapes,
 and does not expand their contents again. A directory named <code>$(touch X)</code>, or a
-branch named <code>feat/$(touch${IFS}X)</code>, is printed literally and never runs.</p>
+branch named <code>feat/$(touch${IFS}X)</code>, is printed literally and never runs.
+The settings file is parsed as data, not sourced.</p>
 
 <h2>Files</h2>
 <table>
 <tr><td><code>theme.bash</code></td><td>The prompt, the Ctrl-R widget and the key bindings</td></tr>
+<tr><td><code>render.bash</code></td><td>Settings parser and bar layout, shared by the prompt and the configurator</td></tr>
+<tr><td><code>config.bash</code></td><td>The configurator behind <code>bt-config</code></td></tr>
 <tr><td><code>src/bt-hist.c</code></td><td>Turns <code>fc -lr</code> output into numbered, deduplicated, NUL-separated entries</td></tr>
+<tr><td><code>src/bt-tick.c</code></td><td>Signals the shell when the minute changes</td></tr>
 <tr><td><code>bench/ptylat.c</code></td><td>Pseudo-terminal latency meter: <code>-s</code> keys to time, <code>-r</code> untimed reset keys, <code>-v</code> per-iteration output</td></tr>
 <tr><td><code>bench/rc.bash</code></td><td>Minimal rcfile for <code>make bench</code></td></tr>
 </table>
