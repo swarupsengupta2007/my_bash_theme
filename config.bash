@@ -14,12 +14,14 @@ fi
 [[ -t 0 && -t 1 ]] || { echo 'bt-config: needs a terminal' >&2; exit 1; }
 
 declare -A about=(
-    [dir]='working directory' [git]='git branch' [status]='exit code, when not 0'
+    [dir]='working directory' [vcs]='git or svn: symbol, branch and changes' [status]='exit code, when not 0'
     [duration]='run time, from 2 seconds' [time]='clock' [jobs]='background jobs'
     [user]='user name' [host]='host name' [venv]='Python environment'
     [exit]='[ble: exit 1] after a failed command' [eof]='[ble: EOF] after output without a final newline'
     [elapsed]='[ble: elapsed 12s] after 10 seconds of CPU time'
     [symbol]='input line' [accepted]='after Enter (ble.sh only)'
+    [git]='in a git repository' [svn]='in a Subversion working copy'
+    [suggest]='completion after the cursor (ble.sh only)'
 )
 
 # --- settings ---------------------------------------------------------------
@@ -35,7 +37,9 @@ serialize() {
     for c in "${_bt_components[@]}"; do
         REPLY+="$c.fg=${_bt_fg[$c]}"$'\n'"$c.bg=${_bt_bg[$c]}"$'\n'
     done
+    REPLY+="vcs.git=${_bt_sym[git]}"$'\n'"vcs.svn=${_bt_sym[svn]}"$'\n'"vcs.changes=$_bt_changes"$'\n'
     REPLY+="symbol.fg=${_bt_fg[symbol]}"$'\n'"accepted.fg=${_bt_fg[accepted]}"$'\n'
+    REPLY+="suggest.fg=${_bt_fg[suggest]}"$'\n'"suggest.bg=${_bt_bg[suggest]}"$'\n'
     for c in exit eof elapsed; do REPLY+="ble.$c=${_bt_marks[$c]}"$'\n'; done
 }
 
@@ -68,7 +72,7 @@ list_rows() {
     for c in "${_bt_components[@]}"; do
         [[ " ${rows[*]} " == *" $c "* ]] || rows+=("$c")
     done
-    rows+=(symbol accepted exit eof elapsed)
+    rows+=(git svn changes symbol accepted suggest exit eof elapsed)
 }
 
 select_row() {
@@ -80,6 +84,8 @@ select_row() {
 side_of() {
     case " $1 " in
     ' symbol ' | ' accepted ') REPLY=fixed ;;
+    ' git ' | ' svn ' | ' changes ') REPLY=vcs ;;
+    ' suggest ') REPLY=typing ;;
     ' exit ' | ' eof ' | ' elapsed ') REPLY=marks ;;
     *) if [[ " ${_bt_left[*]} " == *" $1 "* ]]; then REPLY=left
         elif [[ " ${_bt_right[*]} " == *" $1 "* ]]; then REPLY=right
@@ -100,7 +106,7 @@ move() {
     local c=${rows[sel]} dir=$1 REPLY i
     side_of "$c"
     case $REPLY:$dir in
-    fixed:* | marks:*) return ;;
+    fixed:* | vcs:* | typing:* | marks:*) return ;;
     hidden:-1) _bt_left+=("$c") ;;
     hidden:1) _bt_right+=("$c") ;;
     *)
@@ -122,7 +128,15 @@ toggle() {
     local c=${rows[sel]} REPLY
     side_of "$c"
     case $REPLY in
-    fixed) ;;
+    vcs)
+        [[ $c == changes ]] || return
+        case $_bt_changes in
+        count) _bt_changes=mark ;;
+        mark) _bt_changes=hide ;;
+        *) _bt_changes=count ;;
+        esac
+        ;;
+    fixed | typing) ;;
     marks) [[ ${_bt_marks[$c]} == hide ]] && _bt_marks[$c]=show || _bt_marks[$c]=hide ;;
     hidden) _bt_left+=("$c"); select_row "$c" ;;
     *) remove "$c"; select_row "$c" ;;
@@ -159,9 +173,17 @@ params() {
 draw_preview() {
     local out REPLY
     local s=${dir:-?}
-    _bt_v=([dir]=$s [git]=${BT_GIT:-main} [status]=1 [duration]=12s [jobs]=2
+    _bt_v=([dir]=$s [status]=1 [duration]=12s [jobs]=2
         [user]=${USER:-user} [host]=${HOSTNAME%%.*} [venv]=venv)
     printf -v '_bt_v[time]' '%(%H:%M)T' -1
+    # The kind of working copy being set up, or else the one we are in.
+    case ${rows[sel]} in
+    "${BT_VCS:-git}" | git | svn) s=${rows[sel]} ;;
+    *) s=${BT_VCS:-git} ;;
+    esac
+    [[ $s == "${BT_VCS-}" ]] && out=${BT_BRANCH-} || out=
+    [[ $s == svn ]] && : "${out:=trunk}"
+    _bt_set_vcs "$s" "${out:-main}" '1 0 2 3 1 0'
     params 38 "${_bt_fg[accepted]}"
     line; put "$REPLY" "$_bt_symbol"
     _bt_render "$COLUMNS"
@@ -170,7 +192,10 @@ draw_preview() {
         line; frame+=${out%%$'\n'*}
     fi
     params 38 "${_bt_fg[symbol]}"
-    line; put "$REPLY" "$_bt_symbol "; put 7 ' '
+    line; put "$REPLY" "$_bt_symbol "; put 0 'ls'; put 7 ' '
+    params 38 "${_bt_fg[suggest]}"; out=$REPLY
+    params 48 "${_bt_bg[suggest]}"
+    put "$out;$REPLY" 'projects/'
 }
 
 # Prints lines of "key=description" pairs, wrapped between pairs.
@@ -218,7 +243,7 @@ color_field() {
 
 draw_main() {
     local -a help=("↑↓=select" "←→=move on the bar" "space=show/hide" "t=text color" "b=background"
-        "p=prompt symbol" "s=style: $_bt_style" "r=reset" "w=save" "q=quit")
+        "p=symbol" "s=style: $_bt_style" "r=reset" "w=save" "q=quit")
     local -a kind=() what=()
     local i c REPLY last= room at=0 mark
     frame_start
@@ -250,6 +275,8 @@ draw_main() {
             right) put "$bold" 'Right' ;;
             hidden) put "$bold" 'Hidden' ;;
             fixed) put "$bold" "Prompt symbol $_bt_symbol" ;;
+            vcs) put "$bold" 'Git and Subversion' ;;
+            typing) put "$bold" 'Suggestion while typing' ;;
             marks) put "$bold" 'Messages from ble.sh' ;;
             esac
             continue
@@ -259,7 +286,17 @@ draw_main() {
         printf -v mark '%s%-10s' "$mark" "$c"
         ((i == at)) && put 7 "$mark" || put 0 "$mark"
         put 0 '  '
-        if [[ ${_bt_marks[$c]+x} ]]; then
+        if [[ ${_bt_sym[$c]+x} ]]; then
+            put 0 'symbol '; put "$bold" "${_bt_sym[$c]}"; put "$dim" "  ${about[$c]}"
+            continue
+        elif [[ $c == changes ]]; then
+            case $_bt_changes in
+            count) put 0 'counted'; put "$dim" "  ahead ${_bt_up}1  behind ${_bt_down}1  staged +1  modified ~1  untracked ?1  conflicts !1" ;;
+            mark) put 0 'marked '; put "$dim" "  * for any change, $_bt_up ahead, $_bt_down behind" ;;
+            *) put "$dim" 'hidden   only the branch' ;;
+            esac
+            continue
+        elif [[ ${_bt_marks[$c]+x} ]]; then
             [[ ${_bt_marks[$c]} == show ]] && put 0 'shown ' || put "$dim" 'hidden'
             put "$dim" "  ${about[$c]}"
             continue
@@ -419,15 +456,23 @@ pick_color() {
 symbols=(❯ ❱ › » '>' '❯❯' '>>' '$' '%' '#' λ ψ → ➜ ➤ ⇒ ⇝ ↳ ▶ ▸ ▹ ▷ ● ○ ◆ ◇ ■ ★ ✦ • '~' ':' '|' ┃ ╰─ '=>'
     $'\xee\x82\xb0' $'\xee\x82\xb1')
 
+symbols_git=($'\xee\x82\xa0' $'\xef\x87\x93' $'\xef\x87\x92' $'\xee\x9c\x82' $'\xee\x9c\xa5' $'\xef\x90\x98' $'\xef\x84\xa6' ⎇ ± git)
+symbols_svn=(svn $'\xee\xa2\xb5' $'\xee\x82\xa0' $'\xee\x9c\xa5' $'\xef\x84\xa6' ⎇ ± SVN)
+
+# Picks the prompt symbol, or the symbol of $1 (git or svn).
 pick_symbol() {
-    local old=$_bt_symbol cur=0 typed= typing= i n r room top=0 per mark
+    local kind=${1-}
+    local -n slot=_bt_symbol list=symbols
+    [[ $kind ]] && { unset -n slot list; local -n slot="_bt_sym[$kind]" list=symbols_$kind; }
+    local title="${kind:-Prompt} symbol"
+    local old=$slot cur=0 typed= typing= i n r room top=0 per mark
     local -a help=("arrows=choose" "c=type or paste your own" "enter=accept" "esc=cancel")
-    for i in "${!symbols[@]}"; do [[ ${symbols[i]} == "$old" ]] && cur=$i; done
+    for i in "${!list[@]}"; do [[ ${list[i]} == "$old" ]] && cur=$i; done
     while :; do
         frame_start
-        line; put "$bold" 'Prompt symbol'
+        line; put "$bold" "$title"
         # Each cell is 5 columns; a multiple of it fits on a line.
-        ((per = COLUMNS / 5, per = per < 1 ? 1 : per > 10 ? 10 : per, n = (${#symbols[@]} + per - 1) / per))
+        ((per = COLUMNS / 5, per = per < 1 ? 1 : per > 10 ? 10 : per, n = (${#list[@]} + per - 1) / per))
         if [[ $typing ]]; then
             line; put 0 'Type or paste: '; put "$bold" "$typed"; put 7 ' '
             keys_help "enter=accept" "esc=back"
@@ -441,9 +486,9 @@ pick_symbol() {
             ((top > 0 && top > n - room)) && top=$((n > room ? n - room : 0))
             for ((r = top; r < top + room && r < n; r++)); do
                 line
-                for ((i = r * per; i < (r + 1) * per && i < ${#symbols[@]}; i++)); do
-                    _bt_width "${symbols[i]}"
-                    printf -v mark ' %s%*s' "${symbols[i]}" $((4 - REPLY)) ''
+                for ((i = r * per; i < (r + 1) * per && i < ${#list[@]}; i++)); do
+                    _bt_width "${list[i]}"
+                    printf -v mark ' %s%*s' "${list[i]}" $((4 - REPLY)) ''
                     ((i == cur)) && put 7 "$mark" || put 0 "$mark"
                 done
             done
@@ -455,13 +500,13 @@ pick_symbol() {
         if [[ $typing ]]; then
             case $KEY in
             enter) [[ $typed ]] && return; typing= ;;
-            esc) typing= typed= _bt_symbol=$old ;;
-            eof) _bt_symbol=$old; return ;;
+            esc) typing= typed= slot=$old ;;
+            eof) slot=$old; return ;;
             backspace) typed=${typed%?} ;;
             paste) typed+=$PASTE ;;
             ?) [[ $KEY == [[:cntrl:]] ]] || typed+=$KEY ;;
             esac
-            [[ $typing ]] && { _bt_set_symbol "$typed" || _bt_symbol=$old; }
+            [[ $typing ]] && { _bt_set_symbol "$typed" "$kind" || slot=$old; }
             continue
         fi
         i=$cur
@@ -471,13 +516,13 @@ pick_symbol() {
         left | h) ((i--)) ;;
         right | l) ((i++)) ;;
         c) typing=1 typed=; continue ;;
-        paste) typing=1 typed=$PASTE; _bt_set_symbol "$typed"; continue ;;
+        paste) typing=1 typed=$PASTE; _bt_set_symbol "$typed" "$kind"; continue ;;
         enter) return ;;
-        esc | q | eof) _bt_symbol=$old; return ;;
+        esc | q | eof) slot=$old; return ;;
         *) continue ;;
         esac
-        ((i >= 0 && i < ${#symbols[@]})) && cur=$i
-        _bt_symbol=${symbols[cur]}
+        ((i >= 0 && i < ${#list[@]})) && cur=$i
+        slot=${list[cur]}
     done
 }
 
@@ -529,7 +574,11 @@ while :; do
     right | l) move 1 ;;
     ' ') toggle ;;
     t | b | enter)
-        if [[ ${_bt_marks[${rows[sel]}]+x} ]]; then
+        if [[ ${_bt_sym[${rows[sel]}]+x} ]]; then
+            [[ $KEY == enter ]] && pick_symbol "${rows[sel]}" || message='Press p to change this symbol. The colors are those of vcs.'
+        elif [[ ${rows[sel]} == changes ]]; then
+            message='Space switches between counted, marked and hidden.'
+        elif [[ ${_bt_marks[${rows[sel]}]+x} ]]; then
             message='Space shows or hides this message.'
         elif [[ $KEY != b ]]; then
             pick_color _bt_fg "${rows[sel]}"
@@ -539,7 +588,7 @@ while :; do
             pick_color _bt_bg "${rows[sel]}"
         fi
         ;;
-    p) pick_symbol ;;
+    p) [[ ${_bt_sym[${rows[sel]}]+x} ]] && pick_symbol "${rows[sel]}" || pick_symbol ;;
     s)
         case $_bt_style in
         arrow) _bt_style=round ;;

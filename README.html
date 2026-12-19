@@ -16,17 +16,17 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 <body>
 <h1>my_bash_theme</h1>
 <p>A compact bash prompt with fzf history search, built to replace oh-my-bash.
-The prompt costs zero forks per Enter. Two small parts are compiled:
-<code>bt-hist</code>, a C filter on the Ctrl-R path, and <code>bt-tick</code>, which keeps the
-clock current.</p>
+Drawing the prompt runs no other program. One small C program, <code>bt</code>, does the rest:
+<code>bt hist</code> filters history on the Ctrl-R path, <code>bt tick</code> keeps the clock
+current, and <code>bt vcs</code> looks for changes in git and Subversion working copies.</p>
 
 <h2>What it does</h2>
 <ul>
-<li>The current prompt has one grey tab holding the working directory, plus the git branch
-(or a short commit id on a detached HEAD). The input line below it starts with
+<li>The current prompt has one grey tab holding the working directory, plus the git or
+Subversion branch (or a short commit id on a detached HEAD) and what has changed. The input line below it starts with
 <code>&#x276F;</code>. Once you press Enter, ble.sh collapses the accepted prompt to a green
 <code>&#x276F;</code>, so the full tab only ever shows on the last line.</li>
-<li>Ctrl-R pipes <code>fc -lr</code> through <code>bt-hist</code> into fzf. Whatever is already
+<li>Ctrl-R pipes <code>fc -lr</code> through <code>bt hist</code> into fzf. Whatever is already
 on the line becomes the fzf query. Entries are numbered, deduplicated with the newest kept,
 and multi-line commands round-trip intact.</li>
 <li>Up and Down run ble.sh substring search, with the typed text as the search term.
@@ -46,18 +46,44 @@ type or paste your own, up to 12 columns wide.</li>
 <li>Under &ldquo;Messages from ble.sh&rdquo;, Space shows or hides its <code>[ble: exit 1]</code>,
 <code>[ble: EOF]</code> and <code>[ble: elapsed &hellip;]</code> lines. They are hidden by default;
 the <code>status</code> component shows a failed command's exit code on the bar instead.</li>
+<li>Under &ldquo;Git and Subversion&rdquo;, <code>p</code> changes the symbol of the selected
+row, and Space on <code>changes</code> switches between counted, marked and hidden.</li>
+<li><code>suggest</code> is the completion ble.sh shows after the cursor as you type: grey
+text without a background by default, like zsh-autosuggestions.</li>
 <li><code>s</code> switches between arrow, round and flat separators, <code>r</code> returns to
 the defaults, <code>w</code> saves.</li>
 </ul>
-<p>Components: <code>dir</code>, <code>git</code>, <code>status</code>, <code>duration</code>,
+<p>Components: <code>dir</code>, <code>vcs</code>, <code>status</code>, <code>duration</code>,
 <code>time</code>, <code>jobs</code>, <code>user</code>, <code>host</code> and
 <code>venv</code>. Settings are plain text in
 <code>~/.config/my_bash_theme/theme.conf</code> (<code>BT_CONFIG</code> overrides the path).
 Open shells pick up a change at their next prompt.</p>
 
+<h2>Git and Subversion</h2>
+<p>In a working copy, the <code>vcs</code> component shows a symbol, the branch, and the
+changes:</p>
+<table>
+<tr><th>Counted</th><th>Marked</th><th>Meaning</th></tr>
+<tr><td><code>&uarr;1</code> <code>&darr;1</code></td><td><code>&uarr;</code> <code>&darr;</code></td><td>commits ahead of and behind the upstream branch (git)</td></tr>
+<tr><td><code>+1</code></td><td><code>*</code></td><td>staged files (git)</td></tr>
+<tr><td><code>~1</code></td><td><code>*</code></td><td>modified files; in Subversion also added, deleted and missing ones</td></tr>
+<tr><td><code>?1</code></td><td><code>*</code></td><td>untracked files</td></tr>
+<tr><td><code>!1</code></td><td><code>*</code></td><td>conflicts</td></tr>
+</table>
+<p>The Subversion branch is <code>trunk</code>, or the name below <code>branches</code> or
+<code>tags</code>, or else the last directory of the URL. Its symbol is the text
+<code>svn</code> by default, because only recent Nerd Fonts have a Subversion glyph; that glyph is
+in the list to choose from. Nothing here contacts a server, so <code>&darr;</code> is as recent as
+the last <code>git fetch</code>.</p>
+<p>The git branch is read straight from <code>.git</code>. The rest comes from
+<code>bt vcs</code>, which runs <code>git status</code> or <code>svn status</code> in the
+background. Enter does not wait for it: the bar starts with the last known state, and is redrawn
+if that has changed. Only one runs at a time per shell. Without ble.sh the prompt cannot be
+redrawn, so it waits up to 0.3 seconds and shows only the branch if that is not enough.</p>
+
 <h2>Clock</h2>
 <p>With ble.sh, the <code>time</code> component updates by itself while the prompt is waiting.
-Each shell that shows it starts one <code>bt-tick</code> process, which sleeps until the minute
+Each shell that shows it starts one <code>bt tick</code> process, which sleeps until the minute
 changes, signals the shell, and ends with it. ble.sh's own timers could do this too, but the
 shell would then wake up many times a second. Without ble.sh, or if <code>make</code> has not
 been run, the clock changes at the next prompt. Bars of finished commands are not updated.</p>
@@ -83,15 +109,46 @@ the current bar is only redrawn correctly while the input fits on one row.</li>
 <li>fzf 0.54 or later (for <code>--wrap-sign</code> and <code>--highlight-line</code>)</li>
 <li>ble.sh, optional, for the transient prompt and substring search</li>
 <li>A font with the Powerline glyphs U+E0A0 and U+E0B0</li>
-<li>A C11 compiler and make</li>
+<li>A C11 compiler and make, unless installed from a release bundle</li>
 </ul>
 
 <h2>Install</h2>
-<pre>make
-# in ~/.bashrc: after "source ble.sh --attach=none", before "ble-attach"
-[[ -r ~/my_bash_theme/theme.bash ]] &amp;&amp; source ~/my_bash_theme/theme.bash</pre>
+<p>Download the bundle of the
+<a href="https://github.com/swarupsengupta2007/my_bash_theme/releases/latest">latest release</a>
+and run its installer. The bundle holds only what runs, for x86_64 and aarch64 Linux, and
+needs no compiler.</p>
+<pre>curl -fLO https://github.com/swarupsengupta2007/my_bash_theme/releases/latest/download/my_bash_theme.tar.gz
+tar -xzf my_bash_theme.tar.gz
+my_bash_theme/install.sh
+exec bash</pre>
+<p>The installer:</p>
+<ul>
+<li>copies the theme to <code>~/.local/share/my_bash_theme</code>, so the download can be
+deleted afterwards;</li>
+<li>puts its program <code>bt</code> in <code>~/.local/bin</code>;</li>
+<li>downloads ble.sh if it is missing; <code>--no-blesh</code> leaves it out;</li>
+<li>adds a marked block to <code>~/.bashrc</code>, after saving a copy of that file next to it.
+The block also adds <code>~/.local/bin</code> to <code>PATH</code> if it is not there.</li>
+</ul>
+<p><code>--dry-run</code> only shows what would change. To update, install a newer bundle. To
+remove the theme, run <code>~/.local/share/my_bash_theme/install.sh --uninstall</code>.</p>
+<p><code>install.sh</code> also works in a clone of the repository. There it builds
+<code>bt</code>, which takes make and a C compiler, and the theme is loaded from the clone. Run it
+again after <code>git pull</code> or after moving the clone. This is also the way to install
+on another architecture.</p>
+<p>To set it up by hand, run <code>make</code> and load <code>theme.bash</code> in
+<code>~/.bashrc</code> after <code>source ble.sh --attach=none</code> and before
+<code>ble-attach</code>.</p>
 <p><code>make bench</code> measures Enter-to-prompt latency in a pseudo-terminal, inside and
 outside a git repository.</p>
+
+<h2>Release</h2>
+<p>Pushing a tag that starts with <code>v</code> runs <code>.github/workflows/cicd.yaml</code>,
+which builds <code>bt</code> for both architectures, makes the bundle, test-installs it and
+publishes the release. A tag with a hyphen, such as <code>v1.0.0-rc1</code>, becomes a
+prerelease. Started by hand from the Actions page, the workflow does all but publish.</p>
+<pre>git tag v1.0.0
+git push origin v1.0.0</pre>
 
 <h2>Measured latency</h2>
 <p>Measured where one fork+exec costs about 1.75 ms. The figures are
@@ -127,7 +184,7 @@ repository size.</td></tr>
 <td>A single tab with directory and branch by default; the rest is optional in <code>bt-config</code></td>
 <td>Compact layout, and each extra color group costs about 1 ms in ble.sh.</td></tr>
 <tr><td>fzf Ctrl-R widget: a perl filter, run twice, plus three command substitutions</td>
-<td><code>bt-hist</code> in C, plus one command substitution</td>
+<td><code>bt hist</code> in C, plus one command substitution</td>
 <td>The output is byte-identical to fzf's perl filter, apart from one upstream defect: the
 perl filter emits the oldest entry twice, because its trailing record keeps a newline.</td></tr>
 <tr><td>fzf draws progressively</td><td><code>--sync</code></td>
@@ -145,15 +202,24 @@ milliseconds, so waiting for it costs nothing.</td></tr>
 and does not expand their contents again. A directory named <code>$(touch X)</code>, or a
 branch named <code>feat/$(touch${IFS}X)</code>, is printed literally and never runs.
 The settings file is parsed as data, not sourced.</p>
+<p>Entering a git repository runs <code>git status</code> in it, without locks and with
+<code>core.fsmonitor</code> turned off, since a repository can name any program there. Git may
+still run content filters that the repository's own configuration defines. Before entering a
+repository you do not trust, set <code>changes</code> to hidden; then git is never run.</p>
 
 <h2>Files</h2>
 <table>
+<tr><td><code>install.sh</code></td><td>Installs the theme and <code>bt</code>, and sets up <code>~/.bashrc</code></td></tr>
+<tr><td><code>.github/workflows/cicd.yaml</code></td><td>Builds and publishes a release for each tag</td></tr>
 <tr><td><code>theme.bash</code></td><td>The prompt, the Ctrl-R widget and the key bindings</td></tr>
 <tr><td><code>render.bash</code></td><td>Settings parser and bar layout, shared by the prompt and the configurator</td></tr>
 <tr><td><code>config.bash</code></td><td>The configurator behind <code>bt-config</code></td></tr>
-<tr><td><code>src/bt-hist.c</code></td><td>Turns <code>fc -lr</code> output into numbered, deduplicated, NUL-separated entries</td></tr>
-<tr><td><code>src/bt-tick.c</code></td><td>Signals the shell when the minute changes</td></tr>
-<tr><td><code>bench/ptylat.c</code></td><td>Pseudo-terminal latency meter: <code>-s</code> keys to time, <code>-r</code> untimed reset keys, <code>-v</code> per-iteration output</td></tr>
+<tr><td><code>src/bt.c</code></td><td>The <code>bt</code> program: runs one of the commands below</td></tr>
+<tr><td><code>src/hist.c</code></td><td><code>bt hist</code>: turns <code>fc -lr</code> output into numbered, deduplicated, NUL-separated entries</td></tr>
+<tr><td><code>src/tick.c</code></td><td><code>bt tick</code>: signals the shell when the minute changes</td></tr>
+<tr><td><code>src/vcs.c</code></td><td><code>bt vcs</code>: counts changes in a git or Subversion working copy</td></tr>
+<tr><td><code>src/shell.c</code></td><td>Tells whether a shell is waiting at its prompt; used by <code>tick</code> and <code>vcs</code></td></tr>
+<tr><td><code>src/lat.c</code></td><td><code>bt lat</code>: pseudo-terminal latency meter: <code>-s</code> keys to time, <code>-r</code> untimed reset keys, <code>-v</code> per-iteration output</td></tr>
 <tr><td><code>bench/rc.bash</code></td><td>Minimal rcfile for <code>make bench</code></td></tr>
 </table>
 </body>

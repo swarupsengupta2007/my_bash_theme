@@ -1,10 +1,15 @@
+// bt lat: measures how long a program in a pseudo-terminal takes to answer keys.
 #define _GNU_SOURCE
+#include <stdio.h>
+
+#include "bt.h"
+
+#if __has_include(<pty.h>)
 #include <errno.h>
 #include <poll.h>
 #include <pty.h>
 #include <signal.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -85,15 +90,14 @@ static int cmp_i64(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-static void usage(const char *argv0)
+static void usage(void)
 {
     fprintf(stderr,
-            "usage: %s [-n iterations] [-q quiet_ms] [-w warmup_ms] [-d dir] [-s keys] [-r reset_keys] [-v] -- cmd [args...]\n",
-            argv0);
+            "usage: bt lat [-n iterations] [-q quiet_ms] [-w warmup_ms] [-d dir] [-s keys] [-r reset_keys] [-v] -- cmd [args...]\n");
     exit(2);
 }
 
-int main(int argc, char **argv)
+int lat_main(int argc, char **argv)
 {
     int iterations = 20;
     int quiet_ms = 300;
@@ -112,11 +116,11 @@ int main(int argc, char **argv)
         case 's': keys = optarg; break;
         case 'r': reset = optarg; break;
         case 'v': verbose = 1; break;
-        default: usage(argv[0]);
+        default: usage();
         }
     }
     if (optind >= argc || iterations <= 0)
-        usage(argv[0]);
+        usage();
 
     struct winsize ws = { .ws_row = 50, .ws_col = 160 };
     int master = -1;
@@ -182,3 +186,15 @@ int main(int argc, char **argv)
     free(lat);
     return 0;
 }
+
+#else
+
+int lat_main(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    fputs("bt lat: not supported on this system\n", stderr);
+    return UNSUPPORTED;
+}
+
+#endif

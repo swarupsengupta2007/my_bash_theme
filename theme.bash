@@ -5,7 +5,7 @@ _bt_root=${BASH_SOURCE[0]%/*}
 
 source -- "$_bt_root/render.bash"
 
-bt-config() { BT_GIT=${_bt_v[git]-} BT_CONFIG=$_bt_conf command bash "$_bt_root/config.bash" "$@"; }
+bt-config() { BT_VCS=$_bt_vcs BT_BRANCH=${_bt_v[vcs]-} BT_CONFIG=$_bt_conf command bash "$_bt_root/config.bash" "$@"; }
 
 _bt_now() { printf -v REPLY '%(%H:%M)T' -1; }
 
@@ -43,6 +43,7 @@ _bt_prompt() {
     builtin history -a
     if _bt_load && [[ ${BLE_VERSION-} ]]; then
         [[ $_bt_accepted_set ]] && _bt_set_accepted
+        [[ $_bt_suggest_set ]] && _bt_set_suggest
         _bt_set_marks
     fi
 
@@ -54,22 +55,26 @@ _bt_prompt() {
     fi
     [[ ${_ble_edit_attached-} == 1 ]] && _bt_ble_fix_row
     _bt_started= _bt_cols=$COLUMNS _bt_at_prompt=1
+    _bt_find_vcs
+    [[ $_bt_vcs_file ]] || _bt_vcs_ask
     _bt_build
     PS1=$_bt_ps1
-    [[ ${BLE_VERSION-} ]] && _bt_start_clock
+    if [[ ${BLE_VERSION-} ]]; then
+        _bt_start_clock
+        if [[ $_bt_vcs_file ]]; then
+            # Starting a program takes a while too: do it once the prompt is drawn.
+            ble/util/idle.cancel _bt_vcs_ask
+            [[ $_bt_vcs ]] && ble/util/idle.push _bt_vcs_ask
+        fi
+    fi
+    return 0
 }
 
-# Collects the components and lays them out -> _bt_ps1
-_bt_build() {
-    _bt_v=()
-    if [[ $PWD == "$HOME" ]]; then
-        _bt_v[dir]='~'
-    elif [[ $PWD == "$HOME"/* ]]; then
-        _bt_v[dir]="~${PWD#"$HOME"}"
-    else
-        _bt_v[dir]=$PWD
-    fi
-
+# Looks for a working copy around the current directory, without running
+# anything -> _bt_vcs (git, svn or empty), _bt_vcs_root, _bt_head (git branch)
+_bt_find_vcs() {
+    _bt_vcs= _bt_vcs_root= _bt_head=
+    [[ " ${_bt_left[*]} ${_bt_right[*]} " == *' vcs '* ]] || return 0
     local d=$PWD gitdir= head=
     while :; do
         if [[ -f $d/.git/HEAD ]]; then
@@ -83,28 +88,86 @@ _bt_build() {
             fi
             break
         fi
-        [[ -n $d ]] || break
+        if [[ -d $d/.svn ]]; then
+            _bt_vcs=svn _bt_vcs_root=${d:-/}
+            return 0
+        fi
+        [[ -n $d ]] || return 0
         d=${d%/*}
     done
+    [[ -n $gitdir ]] && read -r head 2>/dev/null <"$gitdir/HEAD" || return 0
+    case $head in
+    'ref: refs/heads/'*) _bt_head=${head#ref: refs/heads/} ;;
+    'ref: '*) _bt_head=${head#ref: } ;;
+    *) _bt_head=${head:0:7} ;;
+    esac
+    _bt_vcs=git _bt_vcs_root=${d:-/}
+}
 
-    if [[ -n $gitdir ]] && read -r head 2>/dev/null <"$gitdir/HEAD"; then
-        case $head in
-        'ref: refs/heads/'*) _bt_v[git]=${head#ref: refs/heads/} ;;
-        'ref: '*) _bt_v[git]=${head#ref: } ;;
-        *) _bt_v[git]=${head:0:7} ;;
-        esac
+# What "bt vcs" last reported -> REPLY. Fails if that is already in _bt_vcs_raw.
+_bt_vcs_read() {
+    REPLY=
+    [[ $_bt_vcs_file && -r $_bt_vcs_file ]] || return 1
+    IFS= read -rd '' REPLY <"$_bt_vcs_file"
+    [[ $REPLY != "$_bt_vcs_raw" ]] || return 1
+    # Lets "bt vcs" know that it need not signal.
+    printf '%s' "${REPLY%%$'\n'*}" >|"$_bt_vcs_file.seen"
+}
+
+# Asks for the changes in the working copy. ble.sh can redraw the prompt, so
+# there the answer comes later, in a file; otherwise wait for it, but not long.
+_bt_vcs_ask() {
+    local REPLY
+    [[ $_bt_vcs && ($_bt_vcs == svn || $_bt_changes != hide) ]] && _bt_find_bt || return 0
+    if [[ $_bt_vcs_file ]]; then
+        _bt_watch
+        : "$("$REPLY" vcs "$_bt_vcs" "$_bt_vcs_root" $$ "$_bt_vcs_file" 2>/dev/null)"
+    else
+        _bt_vcs_raw=$("$REPLY" vcs "$_bt_vcs" "$_bt_vcs_root" 300 2>/dev/null)
+    fi
+}
+
+# Collects the components and lays them out -> _bt_ps1
+_bt_build() {
+    _bt_v=()
+    if [[ $PWD == "$HOME" ]]; then
+        _bt_v[dir]='~'
+    elif [[ $PWD == "$HOME"/* ]]; then
+        _bt_v[dir]="~${PWD#"$HOME"}"
+    else
+        _bt_v[dir]=$PWD
+    fi
+
+    if [[ $_bt_vcs ]]; then
+        _bt_vcs_read && _bt_vcs_raw=$REPLY
+        # An id, the counts, the branch, and which working copy it is about.
+        # Here-strings would be shorter, but take milliseconds.
+        local nl=$'\n' key=${_bt_vcs_raw#*$'\n'}
+        local counts=${key%%"$nl"*} branch
+        key=${key#*"$nl"} branch=${key%%"$nl"*} key=${key#*"$nl"}
+        [[ $key == "$_bt_vcs:$_bt_vcs_root" ]] || counts= branch=$_bt_ellipsis
+        [[ $_bt_vcs == git ]] && branch=$_bt_head
+        _bt_set_vcs "$_bt_vcs" "${branch:-?}" "$counts"
     fi
 
     _bt_optional
     _bt_render "${COLUMNS:-80}"
 }
 
+# The compiled helper: installed by install.sh, or built by make -> REPLY
+_bt_find_bt() {
+    REPLY=$HOME/.local/bin/bt
+    [[ -x $REPLY ]] || REPLY=$_bt_root/bin/bt
+    [[ -x $REPLY ]]
+}
+
 _bt_fzf_history() {
-    local out
+    local out REPLY
+    _bt_find_bt
     out=$(
         set +o pipefail
         builtin fc -lr -2147483648 2>/dev/null |
-            "$_bt_root/bin/bt-hist" |
+            "$REPLY" hist |
             FZF_DEFAULT_OPTS="--height ${FZF_TMUX_HEIGHT:-40%} --min-height 20+ --bind=ctrl-z:ignore ${FZF_DEFAULT_OPTS-} -n2..,.. --scheme=history --bind=ctrl-r:toggle-sort --wrap-sign '"$'\t\xe2\x86\xb3'" ' --highlight-line --sync ${FZF_CTRL_R_OPTS-} +m --read0" \
                 command fzf --query "$READLINE_LINE"
     ) || return 0
@@ -197,17 +260,33 @@ _bt_set_accepted() {
     bleopt prompt_ps1_final="$_bt_ps1"'${_bt_symbol}\[\e[0m\] '
 }
 
-# The clock: bt-tick sends SIGWINCH when the minute changes, and the prompt is
+# The text ble.sh suggests after the cursor.
+_bt_set_suggest() {
+    local spec=
+    [[ ${_bt_fg[suggest]} != - ]] && spec=fg=${_bt_fg[suggest]}
+    [[ ${_bt_bg[suggest]} != - ]] && spec+=${spec:+,}bg=${_bt_bg[suggest]}
+    ble-face "auto_complete=${spec:-none}"
+}
+
+# The clock: "bt tick" sends SIGWINCH when the minute changes, and the prompt is
 # redrawn in place. One helper per shell, started when the clock is first shown.
 _bt_start_clock() {
-    [[ $_bt_clock != off && " ${_bt_left[*]} ${_bt_right[*]} " == *' time '* ]] || return 0
+    [[ $_bt_clock != off && $_bt_signals != off && " ${_bt_left[*]} ${_bt_right[*]} " == *' time '* ]] || return 0
     if [[ ! $_bt_clock ]]; then
-        [[ -x $_bt_root/bin/bt-tick ]] || { _bt_clock=off; return 0; }
-        ("$_bt_root/bin/bt-tick" $$ &)
+        local REPLY
+        _bt_find_bt || { _bt_clock=off; return 0; }
+        ("$REPLY" tick $$ 2>/dev/null &)
         _bt_clock=on
     fi
-    # Tells bt-tick that the prompt is showing; PREEXEC takes it back.
+    _bt_watch
+}
+
+# Tells "bt tick" and "bt vcs" that the prompt is showing and may be signalled;
+# PREEXEC takes it back.
+_bt_watch() {
+    [[ $_bt_signals == off ]] && return
     builtin trap : URG
+    _bt_signals=on
 }
 
 # Is the terminal still the size that was last drawn for? Asks the terminal,
@@ -217,19 +296,27 @@ _bt_same_size() {
     [[ $COLUMNS == "${_ble_app_winsize[0]-}" && $LINES == "${_ble_app_winsize[1]-}" ]]
 }
 
-# SIGWINCH without a new size is the clock; anything else is for ble.sh.
+# SIGWINCH without a new size is from bt; anything else is for ble.sh.
 _bt_ble_sigwinch() {
-    [[ $_bt_clock == on ]] && _bt_tick || ble/function#advice/do
+    [[ $_bt_signals == on ]] && _bt_tick || ble/function#advice/do
 }
 
-# Redraws the clock. Fails if it has not changed or the prompt is not showing.
+# Is there a new time, or news of the working copy on the bar?
+_bt_is_stale() {
+    local REPLY
+    if [[ ${_bt_v[time]-} ]]; then
+        _bt_now
+        [[ $REPLY != "${_bt_v[time]}" ]] && return 0
+    fi
+    [[ $_bt_vcs ]] && _bt_vcs_read
+}
+
+# Redraws the bar. Fails if it has not changed or the prompt is not showing.
 _bt_tick() {
     ((_ble_edit_attached && BASHPID == $$)) && [[ $_ble_term_state == internal && ! $_ble_app_onwinch_Suppress ]] &&
         ! ble/edit/is-command-layout && _bt_same_size || return 1
     if [[ $_ble_decode_hook_Processing ]]; then
-        local REPLY
-        _bt_now
-        [[ ${_bt_v[time]-} && $REPLY != "${_bt_v[time]}" ]] || return 1
+        _bt_is_stale || return 1
         # ble.sh is in the middle of something; have it redraw once it is idle.
         ble/util/idle.cancel _bt_tick_update
         ble/util/idle.push _bt_tick_update
@@ -240,15 +327,13 @@ _bt_tick() {
     _bt_tick_update && ble/application/render 2>&"$_ble_util_fd_tui_stderr"
 }
 
-# Puts the new time in the prompt; ble.sh draws it on its next render.
+# Puts the news in the prompt; ble.sh draws it on its next render.
 _bt_tick_update() {
     # Leave it alone if a resize is about to redraw, or if something else has
     # changed PS1 since.
     [[ $_ble_edit_PS1 == "$_bt_ps1" ]] && ((_ble_textarea_panel == 0)) &&
         _bt_same_size && [[ $COLUMNS == "$_bt_cols" ]] || return 1
-    local REPLY
-    _bt_now
-    [[ ${_bt_v[time]-} && $REPLY != "${_bt_v[time]}" ]] || return 1
+    _bt_is_stale || return 1
     _bt_build
     _ble_edit_PS1=$_bt_ps1
     ((++_ble_prompt_version))
@@ -272,12 +357,16 @@ _bt_set_marks() {
     done
 }
 
-_bt_clock=
-[[ $(trap -p URG) ]] && _bt_clock=off
+_bt_clock= _bt_signals=
+[[ $(trap -p URG) ]] && _bt_signals=off
+_bt_vcs= _bt_vcs_root= _bt_vcs_raw= _bt_vcs_file= _bt_head=
 _bt_exit=0 _bt_started= _bt_elapsed=0 _bt_at_prompt=0 _bt_bar_w=0 _bt_cols=0
 if [[ ${BLE_VERSION-} ]]; then
     bleopt prompt_ps1_final='\[\e[32m\]'$'\xe2\x9d\xaf''\[\e[0m\] '
-    blehook PREEXEC!='[[ $_bt_clock == on ]] && builtin trap - URG; _bt_started=${EPOCHREALTIME/[.,]/}'
+    ble-face auto_complete=fg=8
+    # ble.sh removes the files in there that start with its process id.
+    [[ ${_ble_base_run-} && -w $_ble_base_run ]] && _bt_vcs_file=$_ble_base_run/$$.bt-vcs
+    blehook PREEXEC!='[[ $_bt_signals == on ]] && builtin trap - URG && _bt_signals=; _bt_started=${EPOCHREALTIME/[.,]/}'
     ble/function#advice around ble/application/onwinch/panel.process-redraw-here _bt_ble_winch
     ble/function#advice around ble-edit/attach/TRAPWINCH _bt_ble_sigwinch
     ble-bind -m emacs -f up history-substring-search-backward

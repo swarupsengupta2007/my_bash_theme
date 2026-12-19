@@ -1,9 +1,13 @@
+// bt hist: turns "fc -lr" output into numbered, deduplicated, NUL-separated
+// entries for fzf.
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "bt.h"
 
 struct entry {
     const char *num;
@@ -88,8 +92,10 @@ static int seen_before(struct slot *table, size_t mask, const char *text, size_t
     }
 }
 
-int main(void)
+int hist_main(int argc, char **argv)
 {
+    (void)argc;
+    (void)argv;
     size_t len = 0;
     char *buf = read_all(STDIN_FILENO, &len);
     if (!buf)

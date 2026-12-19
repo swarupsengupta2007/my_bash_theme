@@ -4,17 +4,17 @@
 
 _bt_conf=${BT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/my_bash_theme/theme.conf}
 
-_bt_components=(dir git status duration time jobs user host venv)
-# Dropped in this order when the terminal is too narrow; dir and git are
+_bt_components=(dir vcs status duration time jobs user host venv)
+# Dropped in this order when the terminal is too narrow; dir and vcs are
 # shortened instead, and only disappear once nothing else is left.
 _bt_drop_order=(time user host venv jobs duration status)
 
 declare -gA _bt_marks=() _bt_v=() _bt_fg=() _bt_bg=() _bt_icon=() _bt_w=()
-_bt_icon[git]=$'\xee\x82\xa0 '
+declare -gA _bt_sym=() _bt_tail=() _bt_tail_w=()
 _bt_icon[status]=$'\xe2\x9c\x98 '
 _bt_icon[jobs]='& '
-declare -gA _bt_icon_w=([git]=2 [status]=2 [jobs]=2)
-_bt_ellipsis=$'\xe2\x80\xa6'
+declare -gA _bt_icon_w=([status]=2 [jobs]=2)
+_bt_ellipsis=$'\xe2\x80\xa6' _bt_up=$'\xe2\x86\x91' _bt_down=$'\xe2\x86\x93'
 
 # Characters below U+10000 that terminals draw two columns wide, outside the
 # ranges in _bt_width.
@@ -27,17 +27,19 @@ for REPLY in 231a 231b 23e9 23ea 23eb 23ec 23f0 23f3 25fd 25fe 2614 2615 {2648..
 done
 
 _bt_defaults() {
-    _bt_left=(dir git)
+    _bt_left=(dir vcs)
     _bt_right=()
     _bt_symbol=$'\xe2\x9d\xaf'
     _bt_style=arrow
     _bt_reflow=auto
-    _bt_accepted_set=
+    _bt_accepted_set= _bt_suggest_set=
+    _bt_sym=([git]=$'\xee\x82\xa0' [svn]=svn)
+    _bt_changes=count
     _bt_marks=([exit]=hide [eof]=hide [elapsed]=hide)
-    _bt_fg=([dir]=252 [git]=252 [status]=255 [duration]=234 [time]=252
-        [jobs]=234 [user]=252 [host]=252 [venv]=234 [symbol]=- [accepted]=2)
-    _bt_bg=([dir]=240 [git]=240 [status]=160 [duration]=179 [time]=238
-        [jobs]=110 [user]=24 [host]=24 [venv]=108 [symbol]=- [accepted]=-)
+    _bt_fg=([dir]=252 [vcs]=252 [status]=255 [duration]=234 [time]=252
+        [jobs]=234 [user]=252 [host]=252 [venv]=234 [symbol]=- [accepted]=2 [suggest]=8)
+    _bt_bg=([dir]=240 [vcs]=240 [status]=160 [duration]=179 [time]=238
+        [jobs]=110 [user]=24 [host]=24 [venv]=108 [symbol]=- [accepted]=- [suggest]=-)
 }
 
 _bt_is_color() {
@@ -45,12 +47,41 @@ _bt_is_color() {
     [[ $1 =~ ^[0-9]{1,3}$ ]] && ((10#$1 <= 255))
 }
 
-# Uses $1 as the prompt symbol: any text, on one line and at most 12 columns.
+# Uses $1 as the prompt symbol, or as that of $2 (git or svn): any text, on one
+# line and at most 12 columns.
 _bt_set_symbol() {
     local s=${1//[[:cntrl:]]/} REPLY
     read -r s <<<"$s"
     while _bt_width "$s"; ((REPLY > 12)); do s=${s%?}; done
-    [[ $s ]] && _bt_symbol=$s
+    [[ $s ]] || return
+    if [[ ${2-} ]]; then _bt_sym[$2]=$s; else _bt_symbol=$s; fi
+}
+
+# The vcs component for a working copy of kind $1 (git or svn) on branch $2 with
+# the counts $3: ahead, behind, staged, modified, untracked, conflicts.
+_bt_set_vcs() {
+    local - REPLY a b s m u c t= IFS=' '
+    set -f
+    _bt_v[vcs]=$2
+    _bt_icon[vcs]="${_bt_sym[$1]} "
+    _bt_width "${_bt_icon[vcs]}"
+    _bt_icon_w[vcs]=$REPLY
+    set -- $3
+    a=${1-} b=${2-} s=${3-} m=${4-} u=${5-} c=${6-}
+    if [[ $c && $_bt_changes == count ]]; then
+        ((a)) && t+=" $_bt_up$a"
+        ((b)) && t+=" $_bt_down$b"
+        ((s)) && t+=" +$s"
+        ((m)) && t+=" ~$m"
+        ((u)) && t+=" ?$u"
+        ((c)) && t+=" !$c"
+    elif [[ $c && $_bt_changes == mark ]]; then
+        ((s + m + u + c)) && t+='*'
+        ((a)) && t+=$_bt_up
+        ((b)) && t+=$_bt_down
+        t=${t:+ $t}
+    fi
+    _bt_tail[vcs]=$t _bt_tail_w[vcs]=${#t}
 }
 
 # Reads configuration text. It is data, never evaluated: unknown keys,
@@ -63,18 +94,23 @@ _bt_parse() {
         [[ $line == *=* && $line != '#'* ]] || continue
         key=${line%%=*} val=${line#*=}
         key=${key//[[:space:]]/}
+        # The name of vcs before it knew Subversion.
+        key=${key/#git./vcs.}
         read -r val <<<"$val"
         case $key in
         left | right)
             read -ra words <<<"$val"
             [[ $key == left ]] && _bt_left=() || _bt_right=()
             for c in "${words[@]}"; do
+                [[ $c == git ]] && c=vcs
                 [[ " ${_bt_components[*]} " == *" $c "* && $seen != *" $c "* ]] || continue
                 seen+="$c "
                 [[ $key == left ]] && _bt_left+=("$c") || _bt_right+=("$c")
             done
             ;;
         ble.exit | ble.eof | ble.elapsed) [[ $val == @(show|hide) ]] && _bt_marks[${key#ble.}]=$val ;;
+        vcs.git | vcs.svn) _bt_set_symbol "$val" "${key#vcs.}" ;;
+        vcs.changes) [[ $val == @(count|mark|hide) ]] && _bt_changes=$val ;;
         symbol) _bt_set_symbol "$val" && _bt_accepted_set=1 ;;
         style) [[ $val == @(arrow|round|flat) ]] && _bt_style=$val ;;
         reflow) [[ $val == @(auto|on|off) ]] && _bt_reflow=$val ;;
@@ -83,11 +119,13 @@ _bt_parse() {
             [[ ${_bt_fg[$c]+x} ]] && _bt_is_color "$val" || continue
             _bt_fg[$c]=$val
             [[ $c == accepted ]] && _bt_accepted_set=1
+            [[ $c == suggest ]] && _bt_suggest_set=1
             ;;
         *.bg)
             c=${key%.bg}
-            [[ $c != @(symbol|accepted) && ${_bt_bg[$c]+x} ]] && _bt_is_color "$val" &&
-                _bt_bg[$c]=$val
+            [[ $c != @(symbol|accepted) && ${_bt_bg[$c]+x} ]] && _bt_is_color "$val" || continue
+            _bt_bg[$c]=$val
+            [[ $c == suggest ]] && _bt_suggest_set=1
             ;;
         esac
     done <<<"$1"
@@ -154,7 +192,7 @@ _bt_measure() {
         else
             ((REPLY += 2 + g))
         fi
-        ((REPLY += _bt_w[$c] + ${_bt_icon_w[$c]:-0}))
+        ((REPLY += _bt_w[$c] + ${_bt_icon_w[$c]:-0} + ${_bt_tail_w[$c]:-0}))
         prev=$bg first=
     done
     [[ $side == left && $prev != - ]] && ((REPLY += g))
@@ -202,7 +240,7 @@ _bt_draw_side() {
             _bt_ps1+=' '
         fi
         # Values are referenced, not inlined, so their contents never expand.
-        _bt_ps1+="${_bt_icon[$c]-}\${_bt_v[$c]} "
+        _bt_ps1+="\${_bt_icon[$c]-}\${_bt_v[$c]}\${_bt_tail[$c]-} "
         prev=$bg pfg=$fg first=
     done
     if [[ $side == left && $prev != - && $ltr ]]; then
@@ -225,7 +263,7 @@ _bt_render() {
         _bt_w[$c]=$REPLY
     done
 
-    local -a order=("${_bt_drop_order[@]}" - git dir)
+    local -a order=("${_bt_drop_order[@]}" - vcs dir)
     while :; do
         _bt_measure left "${L[@]}"; lw=$REPLY
         _bt_measure right "${R[@]}"; rw=$REPLY
@@ -235,13 +273,13 @@ _bt_render() {
         local room_d=0 room_g=0
         for c in "${L[@]}" "${R[@]}"; do
             [[ $c == dir ]] && ((_bt_w[dir] > mind)) && room_d=$((_bt_w[dir] - mind))
-            [[ $c == git ]] && ((_bt_w[git] > ming)) && room_g=$((_bt_w[git] - ming))
+            [[ $c == vcs ]] && ((_bt_w[vcs] > ming)) && room_g=$((_bt_w[vcs] - ming))
         done
         if ((over <= room_d + room_g)); then
             if ((over <= room_d)); then
                 _bt_shorten dir $((_bt_w[dir] - over))
             else
-                _bt_shorten git $((_bt_w[git] - (over - room_d)))
+                _bt_shorten vcs $((_bt_w[vcs] - (over - room_d)))
                 ((room_d)) && _bt_shorten dir "$mind"
             fi
             # Cutting a path at a slash can free more than asked for.
@@ -250,7 +288,7 @@ _bt_render() {
         c=${order[drop++]-}
         [[ $c ]] || { L=() R=() lw=0 rw=0; break; }
         # Nothing optional is left: squeeze harder before dropping more.
-        [[ $c == - ]] && mind=4 ming=4 && continue
+        [[ $c == - ]] && mind=4 ming=4 _bt_tail[vcs]= _bt_tail_w[vcs]=0 && continue
         keep=(); for REPLY in "${L[@]}"; do [[ $REPLY == "$c" ]] || keep+=("$REPLY"); done; L=("${keep[@]}")
         keep=(); for REPLY in "${R[@]}"; do [[ $REPLY == "$c" ]] || keep+=("$REPLY"); done; R=("${keep[@]}")
     done

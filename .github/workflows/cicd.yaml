@@ -1,0 +1,75 @@
+# Pushing a tag such as v1.0.0 builds bt for each architecture, bundles it with
+# the scripts, checks that the bundle installs, and publishes it as a release.
+# Started by hand, it does everything except publish.
+name: cicd
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build a static bt
+        run: make LDFLAGS=-static
+      - name: Check it
+        run: |
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          printf '3\t ls\n2\t pwd\n1\t ls\n' | bin/bt hist | tr '\0' '\n' | diff - <(printf '3\tls\n2\tpwd\n')
+          rc=0; bin/bt tick || rc=$?
+          test "$rc" = 2 # 3 would mean: built without clock support
+          mv bin/bt 'bin/bt-${{ matrix.arch }}'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bt-${{ matrix.arch }}
+          path: bin/bt-${{ matrix.arch }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bt-*
+          path: bin
+          merge-multiple: true
+      - name: Bundle
+        run: make dist VERSION="$VERSION"
+      - name: Install the bundle in an empty home
+        run: |
+          home=$(mktemp -d)
+          tar -xzf dist/my_bash_theme.tar.gz -C "$home"
+          env -i HOME="$home" PATH=/usr/bin:/bin TERM=xterm bash "$home/my_bash_theme/install.sh"
+          rm -r "$home/my_bash_theme"
+          env -i HOME="$home" PATH=/usr/bin:/bin TERM=xterm bash -ic 'type -t bt-config && type -P bt'
+          test -r "$home/.local/share/blesh/ble.sh"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle
+          path: dist/
+          if-no-files-found: error
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          [[ $VERSION == *-* ]] && args+=(--prerelease) # v1.0.0-rc1
+          gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" --generate-notes "${args[@]}"

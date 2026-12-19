@@ -1,15 +1,21 @@
-// bt-tick PID: sends SIGWINCH to the shell PID whenever the wall-clock minute
+// bt tick PID: sends SIGWINCH to the shell PID whenever the wall-clock minute
 // changes, so that it can redraw its clock. While bash waits for a key it holds
 // back every other trap until the next key press; and SIGWINCH is ignored by
 // default, so it cannot harm whatever else the process may become. Ends when the
 // shell ends, and runs at most once per shell.
 #define _GNU_SOURCE
+#include <stdio.h>
+
+#include "bt.h"
+
+// Linux with glibc 2.36 or later. Elsewhere the rest of bt still builds, and the
+// clock changes at the next prompt.
+#if __has_include(<sys/pidfd.h>) && __has_include(<sys/timerfd.h>)
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/pidfd.h>
@@ -41,34 +47,12 @@ static int arm(int timer)
     return timerfd_settime(timer, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &at, NULL);
 }
 
-// The shell catches SIGURG exactly while it shows its prompt. That is only a
-// flag, readable from outside: a signal during a command would cut short a
-// "wait" there.
-enum state { BUSY_COMMAND, BUSY_PROMPT, WAITING };
-
-static enum state shell_state(long pid)
-{
-    char path[64], buf[4096];
-    snprintf(path, sizeof path, "/proc/%ld/status", pid);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return BUSY_COMMAND;
-    ssize_t n = read(fd, buf, sizeof buf - 1);
-    close(fd);
-    buf[n > 0 ? n : 0] = '\0';
-    const char *run = strstr(buf, "\nState:\t");
-    const char *caught = strstr(buf, "\nSigCgt:\t");
-    if (!run || !caught || !(strtoull(caught + 9, NULL, 16) >> (SIGURG - 1) & 1))
-        return BUSY_COMMAND;
-    return run[8] == 'S' ? WAITING : BUSY_PROMPT;
-}
-
-int main(int argc, char **argv)
+int tick_main(int argc, char **argv)
 {
     char *end = NULL;
     long pid = argc == 2 ? strtol(argv[1], &end, 10) : 0;
     if (pid <= 1 || *end) {
-        fprintf(stderr, "usage: bt-tick PID\n");
+        fprintf(stderr, "usage: bt tick PID\n");
         return 2;
     }
 
@@ -97,15 +81,21 @@ int main(int argc, char **argv)
         uint64_t count;
         ssize_t r = read(timer, &count, sizeof count); // or ECANCELED: the clock was set
         (void)r;
-        // Give the shell up to a second to finish handling a key.
-        enum state state = shell_state(pid);
-        for (int i = 0; i < 50 && state == BUSY_PROMPT; i++) {
-            nanosleep(&(struct timespec){ .tv_nsec = 20 * 1000 * 1000 }, NULL);
-            state = shell_state(pid);
-        }
         // After a command the shell draws a new prompt, with the time, anyway.
-        if (state != BUSY_COMMAND)
+        if (shell_settle(pid) != BUSY_COMMAND)
             pidfd_send_signal(shell, SIGWINCH, NULL, 0);
     }
     return 0;
 }
+
+#else
+
+int tick_main(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    fputs("bt tick: not supported on this system\n", stderr);
+    return UNSUPPORTED;
+}
+
+#endif
