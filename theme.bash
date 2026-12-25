@@ -369,8 +369,8 @@ if [[ ${BLE_VERSION-} ]]; then
     blehook PREEXEC!='[[ $_bt_signals == on ]] && builtin trap - URG && _bt_signals=; _bt_started=${EPOCHREALTIME/[.,]/}'
     ble/function#advice around ble/application/onwinch/panel.process-redraw-here _bt_ble_winch
     ble/function#advice around ble-edit/attach/TRAPWINCH _bt_ble_sigwinch
-    ble-bind -m emacs -f up history-substring-search-backward
-    ble-bind -m emacs -f down history-substring-search-forward
+    ble-bind -m emacs -f up 'history-substring-search-backward point=end'
+    ble-bind -m emacs -f down 'history-substring-search-forward point=end'
     ble-bind -m emacs -x C-r _bt_fzf_history
 else
     [[ ${PS0-} == *_bt_started* ]] ||
